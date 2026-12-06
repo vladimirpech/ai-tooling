@@ -6,15 +6,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { parse } from 'smol-toml';
+import { load as parseYaml } from 'js-yaml';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
-const role = 'agents/explorer.toml';
 const skill = 'skills/coding-orchestrator/SKILL.md';
-const defaults = '[agents]\nmax_concurrent_threads_per_session = 10\nmax_depth = 1\n'
-  + 'default_subagent_model = "example-agent"\ndefault_subagent_reasoning_effort = "medium"\n';
+const policy = 'skills/coding-orchestrator/agents/openai.yaml';
+const reference = 'skills/coding-orchestrator/references/workers.md';
+const role = 'agents/explorer.toml';
+const manifest = '.ai-tooling.json';
+const explicitPolicy = 'policy:\n  allow_implicit_invocation: false\n';
+const digest = data => createHash('sha256').update(data).digest('hex');
 
-function fixture(t) {
+function fixture(t, { generate = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-deploy-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const project = path.join(root, 'project');
@@ -24,216 +27,290 @@ function fixture(t) {
     fs.mkdirSync(path.dirname(filename), { recursive: true });
     fs.writeFileSync(filename, content);
   }
-  const generated = (file, content) => write(project, `.generated/${file}`, content);
-  generated('AGENTS.md', 'Verify the changed behavior.\n');
-  generated(`.codex/${role}`, 'description = "Generated role"\n');
-  generated('.agents/skills/coding-orchestrator/SKILL.md', 'Managed skill\n');
-  generated('.agents/skills/coding-orchestrator/agents/openai.yaml', 'allow_implicit_invocation: false\n');
-  write(project, '.rulesync/codex/agent-defaults.toml', defaults);
+  const generated = (file, content) => write(project, '.generated/.agents/' + file, content);
   write(project, 'scripts/codex.mjs', fs.readFileSync(path.join(source, 'scripts/codex.mjs')));
   fs.symlinkSync(path.join(source, 'node_modules'), path.join(project, 'node_modules'), 'junction');
+  const env = { ...process.env, CODEX_HOME: home };
+  if (generate) {
+    fs.cpSync(path.join(source, '.rulesync'), path.join(project, '.rulesync'), { recursive: true });
+    fs.copyFileSync(path.join(source, 'rulesync.jsonc'), path.join(project, 'rulesync.jsonc'));
+    const cli = path.join(source, 'node_modules/rulesync/dist/cli/index.js');
+    const r = spawnSync(process.execPath, [cli, 'generate', '--delete'], { cwd: project, env, encoding: 'utf8' });
+    assert.ifError(r.error);
+    assert.equal(r.status, 0, r.stderr);
+  } else {
+    generated(skill, 'Managed skill\n');
+    generated(policy, explicitPolicy);
+    generated(reference, 'Worker brief\n');
+    // Older checkouts may already have these generated files.
+    write(project, '.generated/AGENTS.md', 'Obsolete global instructions\n');
+    write(project, '.generated/.codex/' + role, 'description = "Obsolete explorer"\n');
+  }
   return {
-    home,
-    generated,
-    removeGenerated: file => fs.unlinkSync(path.join(project, '.generated', file)),
+    home, root, env, generated,
+    removeGenerated: file => fs.unlinkSync(path.join(project, '.generated/.agents', file)),
     write: (file, text) => write(home, file, text),
     read: file => fs.readFileSync(path.join(home, file), 'utf8'),
     exists: file => fs.existsSync(path.join(home, file)),
     run(command, failure) {
-      const { status, stderr, error } = spawnSync(process.execPath, [path.join(project, 'scripts/codex.mjs'), command], {
-        cwd: root,
-        env: { ...process.env, CODEX_HOME: home },
-        encoding: 'utf8',
+      const r = spawnSync(process.execPath, [path.join(project, 'scripts/codex.mjs'), command], {
+        cwd: root, env, encoding: 'utf8',
       });
-      assert.ifError(error);
+      assert.ifError(r.error);
       if (failure) {
-        assert.equal(status, 1, stderr);
-        assert.match(stderr, failure);
+        assert.equal(r.status, 1, r.stderr);
+        assert.match(r.stderr, failure);
       } else {
-        assert.equal(status, 0, stderr);
+        assert.equal(r.status, 0, r.stderr);
       }
     },
   };
 }
 
-test('installs, updates and removes native artifacts while preserving personal settings and files', t => {
+// An installation produced by the previous AI tooling installer. Its TOML is
+// syntactically valid, but Codex treats the user's max_threads as a duplicate.
+function earlierInstall(f, rulesRecord = {}) {
+  const rules = '<!-- BEGIN AI TOOLING -->\nOld coding rule\n<!-- END AI TOOLING -->\n';
+  const config = '# BEGIN AI TOOLING\n[agents]\nmax_concurrent_threads_per_session = 10\n'
+    + 'default_subagent_model = "gpt-6.1-terra"\n# END AI TOOLING\n';
+  const oldRole = 'name = "explorer"\n';
+  const current = {
+    assets: { [role]: digest(oldRole), [skill]: digest('Earlier skill\n') },
+    directories: ['skills/coding-orchestrator'],
+    rules: { digest: digest(rules), removeFile: false, ...rulesRecord },
+    config: { digest: digest(config), table: true, keys: ['max_concurrent_threads_per_session', 'default_subagent_model'] },
+  };
+  f.write(skill, 'Earlier skill\n');
+  f.write(role, oldRole);
+  f.write('AGENTS.md', 'Above\n' + rules + 'Below\n');
+  f.write('config.toml', 'model = "personal"\n' + config + 'max_threads = 3\n');
+  f.write(manifest, JSON.stringify({ version: 1, current }));
+  return { rules, config };
+}
+
+test('installs, updates and removes only skills while preserving personal files and settings', t => {
   const f = fixture(t);
-  const personalConfig = 'model = "custom"\nmodel_reasoning_effort = "high"\n\n'
-    + '["agents"] # personal\nmax_depth = 7\ncustom_key = true\n\n[agents.custom]\nenabled = true\n';
-  const personalRules = '# My instructions\r\nMy sentence has no final newline.';
-  f.write('config.toml', personalConfig);
-  f.write('AGENTS.md', personalRules);
-  f.write('agents/personal.toml', 'Personal role.\n');
-  f.write('skills/.system/keep.txt', 'Built in.\n');
-  f.write('skills/coding-orchestrator/notes.md', 'Local notes.\n');
-  const personalInode = fs.statSync(path.join(f.home, 'AGENTS.md')).ino;
+  const settings = 'model = "personal"\r\n[agents]\r\nmax_threads = 3\r\n';
+  const rules = '# My instructions\r\nPersonal note without a final newline';
+  f.write('config.toml', settings);
+  f.write('AGENTS.md', rules);
+  f.write(role, 'Personal explorer\n');
+  f.write('skills/.system/keep.txt', 'Built in\n');
+  f.write('skills/coding-orchestrator/notes.md', 'Personal notes\n');
+  const prev = ['config.toml', 'AGENTS.md'].map(name => fs.statSync(path.join(f.home, name)));
   f.run('install');
-  assert.equal(fs.statSync(path.join(f.home, 'AGENTS.md')).ino, personalInode);
-  assert.ok(f.read('AGENTS.md').startsWith(personalRules + '\r\n<!-- BEGIN AI TOOLING -->'));
-  assert.equal(f.read(role), 'description = "Generated role"\n');
   assert.equal(f.read(skill), 'Managed skill\n');
-  const installed = f.read('config.toml');
-  assert.equal(parse(installed).agents.default_subagent_model, 'example-agent');
-  assert.equal(parse(installed).agents.max_depth, 7);
-  assert.equal(parse(installed).model_reasoning_effort, 'high');
+  assert.equal(f.read(policy), explicitPolicy);
+  const firstManifest = f.read(manifest);
   f.run('install');
-  assert.equal(f.read('config.toml'), installed);
-  f.generated(`.codex/${role}`, 'description = "Updated role"\n');
-  f.generated('.codex/agents/renamed.toml', 'description = "New role"\n');
-  f.removeGenerated('.agents/skills/coding-orchestrator/agents/openai.yaml');
+  assert.equal(f.read(manifest), firstManifest);
+  f.generated(skill, 'Updated skill\n');
+  f.removeGenerated(reference);
   f.run('install');
-  assert.equal(f.read(role), 'description = "Updated role"\n');
-  assert.ok(f.exists('agents/renamed.toml'));
-  assert.ok(!f.exists('skills/coding-orchestrator/agents/openai.yaml'));
-  assert.ok(!f.exists('skills/coding-orchestrator/agents'));
+  assert.equal(f.read(skill), 'Updated skill\n');
+  assert.ok(!f.exists('skills/coding-orchestrator/references'));
   f.run('uninstall');
   f.run('uninstall');
-  assert.equal(f.read('config.toml'), personalConfig);
-  assert.equal(f.read('AGENTS.md'), personalRules);
-  assert.equal(f.read('agents/personal.toml'), 'Personal role.\n');
-  assert.equal(f.read('skills/.system/keep.txt'), 'Built in.\n');
-  assert.equal(f.read('skills/coding-orchestrator/notes.md'), 'Local notes.\n');
-  assert.ok(!f.exists(role));
+  assert.equal(f.read('config.toml'), settings);
+  assert.equal(f.read('AGENTS.md'), rules);
+  for (const [i, name] of ['config.toml', 'AGENTS.md'].entries()) {
+    assert.equal(fs.statSync(path.join(f.home, name)).mtimeMs, prev[i].mtimeMs);
+  }
+  assert.equal(f.read(role), 'Personal explorer\n');
+  assert.equal(f.read('skills/.system/keep.txt'), 'Built in\n');
+  assert.equal(f.read('skills/coding-orchestrator/notes.md'), 'Personal notes\n');
   assert.ok(!f.exists(skill));
-  assert.ok(!f.exists('.ai-tooling.json'));
+  assert.ok(!f.exists(manifest));
 });
 
-test('replaces a verified legacy block and keeps personal text on both sides during every operation', t => {
+test('a clean Rulesync generation ships both explicit policies and the linked worker briefs', t => {
+  const f = fixture(t, { generate: true });
+  f.run('install');
+  const assets = Object.keys(JSON.parse(f.read(manifest)).current.assets).sort();
+  assert.deepEqual(assets, [skill, policy, reference, 'skills/debug-code/SKILL.md', 'skills/debug-code/agents/openai.yaml'].sort());
+  for (const file of assets.filter(name => name.endsWith('openai.yaml'))) {
+    assert.equal(parseYaml(f.read(file)).policy.allow_implicit_invocation, false);
+  }
+  assert.match(f.read(skill), /\(references\/workers\.md\)/);
+  assert.match(f.read(reference), /Independent reviewer/);
+  assert.ok(!f.exists('AGENTS.md'));
+  assert.ok(!f.exists('config.toml'));
+  assert.ok(!f.exists('agents'));
+  f.run('uninstall');
+});
+
+test('rejects a missing or implicit skill policy before publishing any changes', t => {
   const f = fixture(t);
-  const preamble = '# Personal preferences\nUse the spelling in my existing notes.\n\n';
-  const legacy = body => `# BEGIN CODEX ORCHESTRATOR\n${body}# END CODEX ORCHESTRATOR\n`;
+  f.removeGenerated(policy);
+  f.run('install', /allow_implicit_invocation/);
+  assert.ok(!f.exists(skill));
+  f.generated(policy, explicitPolicy);
+  f.run('install');
+  f.generated(skill, 'Updated skill\n');
+  f.generated(policy, 'policy:\n  allow_implicit_invocation: true\n');
+  f.run('install', /allow_implicit_invocation/);
+  assert.equal(f.read(skill), 'Managed skill\n');
+  assert.equal(f.read(policy), explicitPolicy);
+});
+
+test('the native Codex loader omits both manual workflows from an unrelated chat', t => {
+  const f = fixture(t, { generate: true });
+  f.run('install');
+  const r = spawnSync('codex', ['debug', 'prompt-input', 'Suggest a picnic menu.'], {
+    cwd: f.root, env: f.env, encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (r.error?.code === 'ENOENT') return t.skip('Codex CLI is not installed');
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  const input = JSON.stringify(JSON.parse(r.stdout));
+  for (const file of [skill, 'skills/debug-code/SKILL.md']) {
+    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(f.read(file))[1];
+    const { description } = parseYaml(frontmatter);
+    assert.ok(!input.includes(description), 'An uninvoked skill description reached the model: ' + file);
+  }
+  assert.ok(!input.includes('The parent plans the work, decides design questions'));
+  assert.ok(!input.includes('one falsifiable hypothesis at a time'));
+});
+
+test('upgrades a managed installation, releases saved personal instructions and preserves the personal thread alias', t => {
+  const f = fixture(t);
+  earlierInstall(f, { restore: 'Personal preamble\r\n' });
+  f.run('install');
+  assert.equal(f.read('AGENTS.md'), 'Above\nPersonal preamble\r\nBelow\n');
+  assert.equal(f.read('config.toml'), 'model = "personal"\n[agents]\nmax_threads = 3\n');
+  assert.ok(!f.exists(role));
+  assert.equal(f.read(skill), 'Managed skill\n');
+  f.write('AGENTS.md', 'My later edit\n');
+  f.run('install');
+  f.run('uninstall');
+  assert.equal(f.read('AGENTS.md'), 'My later edit\n');
+  assert.equal(f.read('config.toml'), 'model = "personal"\n[agents]\nmax_threads = 3\n');
+});
+
+test('Codex strict startup accepts a personal max_threads on fresh install and after a duplicate-alias upgrade', t => {
+  const f = fixture(t);
+  const version = spawnSync('codex', ['--version'], { cwd: f.root, env: f.env, encoding: 'utf8' });
+  if (version.error?.code === 'ENOENT') return t.skip('Codex CLI is not installed');
+  assert.ifError(version.error);
+  const check = () => spawnSync('codex', ['app-server', '--strict-config', '--print-startup-config'], {
+    cwd: f.root, env: f.env, encoding: 'utf8', timeout: 15000,
+  });
+  f.write('config.toml', '[agents]\nmax_threads = 3\n');
+  f.run('install');
+  const fresh = check();
+  assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
+  f.run('uninstall');
+  earlierInstall(f);
+  const broken = check();
+  assert.notEqual(broken.status, 0);
+  assert.match(broken.stdout + broken.stderr, /duplicate field.*max_concurrent_threads_per_session/);
+  f.run('install');
+  const repaired = check();
+  assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
+});
+
+test('removes only verified standalone legacy content and retains personal settings on both sides', t => {
+  const f = fixture(t);
+  const preamble = '# Personal instructions\n\n';
+  const legacy = body => '# BEGIN CODEX ORCHESTRATOR\n' + body + '# END CODEX ORCHESTRATOR\n';
   const previous = preamble + legacy('# Legacy orchestration\n');
-  const hash = text => createHash('sha256').update(text).digest('hex');
   f.write('.orchestrator-backup/AGENTS.md.orig', preamble);
   f.write('.orchestrator-backup/manifest.json', JSON.stringify({
     schema_version: 2, agents_md_existed: true,
-    agents_md_orig_sha256: hash(preamble), agents_md_post_sha256: hash(previous),
+    agents_md_orig_sha256: digest(preamble), agents_md_post_sha256: digest(previous),
+    managed_agent_files: ['explorer.toml'], agent_files: { 'explorer.toml': { existed: false } },
   }));
-  f.write('AGENTS.md', previous + 'Personal note.\n');
-  f.write('config.toml', 'model = "personal"\n\n' + legacy(defaults));
+  f.write(role, 'My replacement for the old role\n');
+  f.write('AGENTS.md', previous + 'Personal note\n');
+  f.write('config.toml', 'model = "personal"\n' + legacy('[agents]\nmax_threads = 10\n') + 'max_depth = 2\n');
   f.run('install');
-  assert.doesNotMatch(f.read('AGENTS.md'), /Legacy orchestration/);
-  assert.ok(f.read('AGENTS.md').startsWith(preamble + '<!-- BEGIN AI TOOLING -->'));
-  assert.ok(f.read('AGENTS.md').endsWith('<!-- END AI TOOLING -->\nPersonal note.\n'));
-  assert.doesNotMatch(f.read('config.toml'), /CODEX ORCHESTRATOR/);
-  f.write('AGENTS.md', f.read('AGENTS.md') + 'Added after install.\n');
-  f.write('config.toml', f.read('config.toml') + 'extra = "personal"\n');
-  f.run('install');
+  assert.equal(f.read('AGENTS.md'), preamble + 'Personal note\n');
+  assert.equal(f.read('config.toml'), 'model = "personal"\n[agents]\nmax_depth = 2\n');
+  assert.equal(f.read(role), 'My replacement for the old role\n');
   f.run('uninstall');
-  assert.equal(f.read('AGENTS.md'), preamble + 'Personal note.\nAdded after install.\n');
-  assert.equal(f.read('config.toml'), 'model = "personal"\n\n[agents]\nextra = "personal"\n');
+  const customized = legacy('[agents]\nmax_threads = 2\n');
+  f.write('config.toml', customized);
+  f.run('install');
+  assert.equal(f.read('config.toml'), customized);
 });
 
-test('releases personal text held by an earlier installer on upgrade and retains subsequent edits', t => {
+test('preserves untracked marked files and refuses to discard edits to formerly managed globals and roles', t => {
   const f = fixture(t);
-  const personal = '# My preferences\r\nUse my original formatting.\r\n\r\n';
-  const above = 'Written above the managed section.\n';
-  const below = 'Written below the managed section.\n';
-  f.write('AGENTS.md', '');
-  f.run('install');
-  const manifest = JSON.parse(f.read('.ai-tooling.json'));
-  manifest.current.rules.restore = personal;
-  f.write('.ai-tooling.json', JSON.stringify(manifest));
-  f.write('AGENTS.md', above + f.read('AGENTS.md') + below);
-  f.generated('AGENTS.md', 'New managed guidance.\n');
-  f.run('install');
-  const upgraded = f.read('AGENTS.md');
-  assert.ok(upgraded.startsWith(above + personal + '<!-- BEGIN AI TOOLING -->'));
-  assert.ok(upgraded.endsWith('<!-- END AI TOOLING -->\n' + below));
-  assert.equal(JSON.parse(f.read('.ai-tooling.json')).current.rules.restore, undefined);
-  const edit = personal.replace('original', 'updated');
-  f.write('AGENTS.md', upgraded.replace(personal, edit));
-  f.run('install');
-  assert.equal(f.read('AGENTS.md'), upgraded.replace(personal, edit));
-  f.run('uninstall');
-  assert.equal(f.read('AGENTS.md'), above + edit + below);
-});
-
-test('appends alongside unverified legacy content and protects edits made inside its own section', t => {
-  const f = fixture(t);
-  const manual = '# BEGIN CODEX ORCHESTRATOR\nMy hand-written procedure.\n# END CODEX ORCHESTRATOR\n';
+  const manual = '# BEGIN CODEX ORCHESTRATOR\nMy instructions\n# END CODEX ORCHESTRATOR\n';
   f.write('AGENTS.md', manual);
   f.run('install');
-  const initial = f.read('AGENTS.md');
-  assert.ok(initial.startsWith(manual + '<!-- BEGIN AI TOOLING -->'));
-  const edited = initial.replace('Verify the changed behavior.', 'Also check my local scenario.');
-  f.write('AGENTS.md', edited);
-  f.run('install', /Managed block in AGENTS.md has changed/);
-  f.run('uninstall', /Managed block in AGENTS.md has changed/);
-  assert.equal(f.read('AGENTS.md'), edited);
-  f.write('AGENTS.md', initial);
   f.run('uninstall');
   assert.equal(f.read('AGENTS.md'), manual);
+  earlierInstall(f);
+  for (const [file, replace, failure] of [
+    ['AGENTS.md', 'Old coding rule', /Managed block in AGENTS.md has changed/],
+    ['config.toml', 'gpt-6.1-terra', /Managed block in config.toml has changed/],
+    [role, 'explorer', /Modified managed file agents\/explorer.toml/],
+  ]) {
+    const original = f.read(file);
+    const edited = original.replace(replace, 'my edit');
+    f.write(file, edited);
+    f.run('install', failure);
+    f.run('uninstall', failure);
+    assert.equal(f.read(file), edited);
+    assert.equal(f.read(skill), 'Earlier skill\n');
+    f.write(file, original);
+  }
 });
 
-test('retains the newline of a personal rule added above a previously appended block', t => {
+test('preserves separators added around managed rules and removes files created entirely by the old install', t => {
   const f = fixture(t);
-  f.write('AGENTS.md', 'Existing text without a final newline');
+  const { rules, config } = earlierInstall(f);
+  const old = JSON.parse(f.read(manifest));
+  Object.assign(old.current.rules, { leading: '\n', leadingPrefixDigest: digest('Original') });
+  old.current.config.removeFile = true;
+  f.write(manifest, JSON.stringify(old));
+  f.write('AGENTS.md', 'Original\nAdditional personal rule\n' + rules);
+  f.write('config.toml', config);
   f.run('install');
-  const content = f.read('AGENTS.md').replace('<!-- BEGIN AI TOOLING -->', 'A later personal rule.\n<!-- BEGIN AI TOOLING -->');
-  f.write('AGENTS.md', content);
-  f.run('install');
-  f.run('uninstall');
-  assert.equal(f.read('AGENTS.md'), 'Existing text without a final newline\nA later personal rule.\n');
+  assert.equal(f.read('AGENTS.md'), 'Original\nAdditional personal rule\n');
+  assert.ok(!f.exists('config.toml'));
 });
 
-test('passes an empty home through repeated install and uninstall and refuses changed assets', t => {
+test('protects edited skills, unrelated collisions and symlink targets before changing any files', t => {
   const f = fixture(t);
   f.run('uninstall');
   assert.ok(!fs.existsSync(f.home));
-  f.run('install');
-  const initialRules = f.read('AGENTS.md');
-  f.write(role, 'description = "User edit"\n');
-  f.generated('AGENTS.md', 'Updated managed rule.\n');
-  f.run('install', /Modified managed file agents\/explorer.toml/);
-  f.run('uninstall', /Modified managed file agents\/explorer.toml/);
-  assert.equal(f.read('AGENTS.md'), initialRules);
-  assert.equal(f.read(role), 'description = "User edit"\n');
-  f.write(role, 'description = "Generated role"\n');
-  f.run('uninstall');
-  assert.ok(!f.exists('AGENTS.md'));
-  assert.ok(!f.exists('config.toml'));
-  assert.ok(!f.exists(role));
-  assert.ok(!f.exists(skill));
-  assert.ok(!f.exists('skills/coding-orchestrator'));
-});
-
-test('rejects untracked role collisions and skill symlink targets before changing any files', t => {
-  const f = fixture(t);
-  f.write(role, 'description = "Generated role"\n');
-  f.run('install', /Untracked file agents\/explorer.toml/);
-  assert.ok(!f.exists('AGENTS.md'));
-  fs.unlinkSync(path.join(f.home, role));
-  f.write('other/notes.md', 'Personal notes.\n');
-  fs.symlinkSync(path.join(f.home, 'other'), path.join(f.home, 'skills'), 'junction');
+  f.write(skill, 'Personal skill\n');
+  f.run('install', /Untracked file skills\/coding-orchestrator\/SKILL.md/);
+  assert.ok(!f.exists(policy));
+  fs.unlinkSync(path.join(f.home, skill));
+  f.write('outside/notes.md', 'Personal notes\n');
+  fs.symlinkSync(path.join(f.home, 'outside'), path.join(f.home, 'skills/coding-orchestrator/agents'), 'junction');
   f.run('install', /Expected a real directory/);
-  assert.ok(!f.exists('AGENTS.md'));
-  assert.equal(f.read('other/notes.md'), 'Personal notes.\n');
+  assert.ok(!f.exists(skill));
+  assert.equal(f.read('outside/notes.md'), 'Personal notes\n');
+  fs.unlinkSync(path.join(f.home, 'skills/coding-orchestrator/agents'));
+  f.run('install');
+  f.write(reference, 'Edited worker brief\n');
+  f.run('install', /Modified managed file/);
+  f.run('uninstall', /Modified managed file/);
+  assert.equal(f.read(reference), 'Edited worker brief\n');
+  assert.ok(f.exists(skill));
 });
 
-test('retries a partially written installation and rejects another active writer', t => {
+test('resumes a partially applied upgrade and rejects a concurrent writer', t => {
   const f = fixture(t);
-  const manifest = '.ai-tooling.json';
-  f.run('install');
+  const { rules } = earlierInstall(f);
   const { current } = JSON.parse(f.read(manifest));
-  const originalRules = f.read('AGENTS.md');
-  f.generated('AGENTS.md', 'Updated managed rule.\n');
-  f.generated(`.codex/${role}`, 'description = "Updated role"\n');
   f.run('install');
   const { current: pending } = JSON.parse(f.read(manifest));
   f.write(manifest, JSON.stringify({ version: 1, current, pending }));
-  f.write('AGENTS.md', originalRules);
-
-  const lock = `.ai-tooling-lock-${process.pid}-bdb48cc8-bdc8-4ed9-ac76-c7a670197290`;
+  f.write('AGENTS.md', 'Above\n' + rules + 'Below\n');
+  const lock = '.ai-tooling-lock-' + process.pid + '-bdb48cc8-bdc8-4ed9-ac76-c7a670197290';
   f.write(lock, '');
   f.run('install', /Another AI tooling deployment is running/);
-  assert.equal(f.read('AGENTS.md'), originalRules);
+  assert.match(f.read('AGENTS.md'), /Old coding rule/);
   fs.unlinkSync(path.join(f.home, lock));
-
   f.run('install');
-  assert.match(f.read('AGENTS.md'), /Updated managed rule/);
-  assert.equal(f.read(role), 'description = "Updated role"\n');
+  assert.equal(f.read('AGENTS.md'), 'Above\nBelow\n');
+  assert.equal(f.read('config.toml'), 'model = "personal"\n[agents]\nmax_threads = 3\n');
   assert.deepEqual(JSON.parse(f.read(manifest)), { version: 1, current: pending });
   f.run('uninstall');
-  assert.ok(!f.exists(role));
+  assert.ok(!f.exists(manifest));
 });

@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { parse, stringify } from 'smol-toml';
+import { load as parseYaml } from 'js-yaml';
+import { parse } from 'smol-toml';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const home = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
@@ -16,6 +17,11 @@ const markers = {
   [configPath]: ['# BEGIN AI TOOLING', '# END AI TOOLING'],
 };
 const legacyMarkers = ['# BEGIN CODEX ORCHESTRATOR', '# END CODEX ORCHESTRATOR'];
+// Recognize the standalone installer's config by its marked, stock values.
+const legacyAgentDefaults = {
+  max_threads: 10, max_concurrent_threads_per_session: 10, max_depth: 1,
+  default_subagent_model: 'gpt-6.1-terra', default_subagent_reasoning_effort: 'medium',
+};
 // v4.3 shipped these exact role files without ownership markers.
 const legacyRoles = new Map(Object.entries({
   'explorer.toml': '22df26d364234101467dd9e96dded277abbec13dfcbce9ded8047e2afbd4c66f',
@@ -75,28 +81,35 @@ function isAsset(relativePath) {
 }
 
 function collectAssets() {
+  const directory = path.join(project, '.generated/.agents/skills');
+  if (!stat(directory)?.isDirectory()) throw new Error('Missing generated Codex skills; run npm run generate');
   const assets = new Map();
-  for (const [source, target] of [['.codex/agents', 'agents'], ['.agents/skills', 'skills']]) {
-    const directory = path.join(project, '.generated', source);
-    if (!stat(directory)?.isDirectory()) throw new Error(`Missing generated directory ${source}`);
-    function collect(parent, relativePath) {
-      for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
-        const filename = path.join(parent, entry.name);
-        const childPath = `${relativePath}/${entry.name}`;
-        if (target === 'skills' && entry.isDirectory()) collect(filename, childPath);
-        else if (entry.isFile() && isAsset(childPath)) assets.set(childPath, fs.readFileSync(filename));
-        else throw new Error(`Unexpected generated asset ${childPath}`);
-      }
+  function collect(parent, relativePath) {
+    for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+      const filename = path.join(parent, entry.name);
+      const childPath = `${relativePath}/${entry.name}`;
+      if (entry.isDirectory()) collect(filename, childPath);
+      else if (entry.isFile() && isAsset(childPath)) assets.set(childPath, fs.readFileSync(filename));
+      else throw new Error(`Unexpected generated asset ${childPath}`);
     }
-    collect(directory, target);
   }
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const skill = `skills/${entry.name}`;
+    if (!entry.isDirectory() || !isSkillPath(skill.split('/'))) throw new Error(`Unexpected generated skill ${skill}`);
+    collect(path.join(directory, entry.name), skill);
+    if (!assets.has(`${skill}/SKILL.md`)) throw new Error(`Missing ${skill}/SKILL.md`);
+    const metadata = assets.get(`${skill}/agents/openai.yaml`);
+    if (!metadata || parseYaml(metadata.toString('utf8'))?.policy?.allow_implicit_invocation !== false) {
+      throw new Error(`${skill} must set policy.allow_implicit_invocation to false for user-level installation`);
+    }
+  }
+  if (!assets.size) throw new Error('No generated Codex skills found');
   return assets;
 }
 
 function skillDirectories(assets) {
   const directories = new Set();
   for (const asset of assets) {
-    if (!asset.startsWith('skills/')) continue;
     for (let directory = path.posix.dirname(asset); directory !== 'skills'; directory = path.posix.dirname(directory)) {
       directories.add(directory);
     }
@@ -136,19 +149,6 @@ function readBlock(text, tags, label, strict = true) {
   };
 }
 
-function insertBlock(text, at, tags, body, record) {
-  const eol = newline(text);
-  const content = body.replace(/\r?\n/g, eol);
-  const block = `${tags[0]}${eol}${content}${content.endsWith(eol) ? '' : eol}${tags[1]}${eol}`;
-  const leading = at > 0 && text[at - 1] !== '\n' ? eol : '';
-  const updated = { ...record, digest: digest(block), leading };
-  if (leading) updated.leadingPrefixDigest = digest(text.slice(0, at));
-  return {
-    text: text.slice(0, at) + leading + block + text.slice(at),
-    record: updated,
-  };
-}
-
 function replaceBlock(text, block, record, replacement = '') {
   const suffix = text.slice(block.end);
   let prefix = text.slice(0, block.start);
@@ -159,65 +159,27 @@ function replaceBlock(text, block, record, replacement = '') {
   return prefix + replacement + suffix;
 }
 
-function matchRecord(block, states, field, label) {
-  if (!block) return null;
-  const match = states.map(state => state[field]).find(record => record?.digest === block.digest);
-  if (!match) throw new Error(`Managed block in ${label} has changed or is untracked`);
-  return match;
-}
-
-function verifiedLegacyRules(text) {
-  const block = readBlock(text, legacyMarkers, rulesPath, false);
-  if (!block) return null;
-  const backup = readTarget('.orchestrator-backup/manifest.json');
-  if (!backup) return null;
-  const previous = JSON.parse(backup.data);
+function verifiedLegacyRules(text, block, previous) {
   const expected = previous.agents_md_post_sha256;
-  if (previous.schema_version !== 2 || !expected) return null;
-  if (digest(text) === expected) return block;
+  if (!expected) return false;
+  if (digest(text) === expected) return true;
 
   // Verify the old tool's section even when personal notes have changed around it.
   const section = text.slice(block.start, block.end);
-  if (digest(section) === expected) return block;
+  if (digest(section) === expected) return true;
   const original = readTarget('.orchestrator-backup/AGENTS.md.orig');
-  if (!original || digest(original.data) !== previous.agents_md_orig_sha256) return null;
+  if (!original || digest(original.data) !== previous.agents_md_orig_sha256) return false;
   const prefix = original.data.toString('utf8');
   const separator = newline(section);
   const prefixes = [prefix, prefix.trimEnd() + separator, prefix.trimEnd() + separator + separator];
-  return prefixes.some(candidate => digest(candidate + section) === expected) ? block : null;
+  return prefixes.some(candidate => digest(candidate + section) === expected);
 }
 
-function planRules(text, fileExists, states, generated) {
-  const owned = readBlock(text, markers[rulesPath], rulesPath);
-  const old = matchRecord(owned, states, 'rules', rulesPath);
-  if (!owned && states.some(state => state.rules?.restore && !text.includes(state.rules.restore))) {
-    throw new Error('The earlier managed block is missing and its saved personal instructions could not be located');
-  }
-  if (generated !== null && (!generated.trim() || readBlock(generated, markers[rulesPath], rulesPath))) {
-    throw new Error('Invalid generated AGENTS.md');
-  }
-  if (owned) {
-    const before = text.slice(0, owned.start);
-    const after = text.slice(owned.end);
-    // Older installs held a personal preamble in the manifest. Release it once.
-    const saved = old.restore ?? '';
-    const release = saved && !before.includes(saved) && !after.includes(saved) ? saved : '';
-    if (generated === null) {
-      return { text: replaceBlock(text, owned, old, release), record: null, removeFile: old.removeFile };
-    }
-    const prefix = before + release;
-    const result = insertBlock(prefix + after, prefix.length, markers[rulesPath], generated, { removeFile: old.removeFile });
-    if (!release && old.leading) {
-      result.record.leading = old.leading;
-      if (old.leadingPrefixDigest) result.record.leadingPrefixDigest = old.leadingPrefixDigest;
-    }
-    return result;
-  }
-  if (generated === null) return { text, record: null };
-  const legacy = verifiedLegacyRules(text);
-  const at = legacy?.start ?? text.length;
-  const personal = legacy ? text.slice(0, at) + text.slice(legacy.end) : text;
-  return insertBlock(personal, at, markers[rulesPath], generated, { removeFile: !fileExists });
+function removeRulesBlock(text, block, record) {
+  // Some older manifests hold personal instructions that were displaced on install.
+  const saved = record.restore ?? '';
+  const alreadyPresent = text.slice(0, block.start).includes(saved) || text.slice(block.end).includes(saved);
+  return replaceBlock(text, block, record, alreadyPresent ? '' : saved);
 }
 
 function configMatches(text, expected) {
@@ -251,56 +213,37 @@ function removeConfigBlock(text, block, record) {
   throw new Error('Cannot remove the managed config.toml block without moving personal settings');
 }
 
-function planConfig(text, fileExists, states, defaults) {
-  const owned = readBlock(text, markers[configPath], configPath);
-  const old = matchRecord(owned, states, 'config', configPath);
-  if (owned) text = removeConfigBlock(text, owned, old);
-  if (defaults === null) return { text, record: null, removeFile: old?.removeFile };
-
-  const legacy = readBlock(text, legacyMarkers, configPath);
-  if (legacy) {
-    const legacyDefaults = parse(legacy.body).agents;
-    if (!legacyDefaults || Object.keys(legacyDefaults).some(key => !Object.hasOwn(defaults, key))) {
-      throw new Error('The previous orchestrator config block contains unexpected settings');
-    }
-    text = removeConfigBlock(text, legacy, { table: true, keys: Object.keys(legacyDefaults) });
+function legacyRecord(relativePath, text, block, previous) {
+  const record = { digest: block.digest, legacy: true };
+  if (relativePath === rulesPath) {
+    return verifiedLegacyRules(text, block, previous) ? { ...record, removeFile: previous.agents_md_existed === false } : null;
   }
-
-  const expected = parseConfig(text);
-  const personal = expected.agents ?? Object.create(null);
-  if (typeof personal !== 'object' || Object.getPrototypeOf(personal) !== null) {
-    throw new Error('config.toml must define agents as a table');
-  }
-  const missing = Object.fromEntries(Object.entries(defaults).filter(([name]) => !Object.hasOwn(personal, name)));
-  const keys = Object.keys(missing);
-  const removeFile = old?.removeFile ?? !fileExists;
-  if (!keys.length) return { text, record: null, removeFile };
-  expected.agents = Object.assign(Object.create(null), personal, missing);
-
-  const candidates = [{ at: text.length, body: stringify({ agents: missing }), table: true }];
-  const agentsHeader = parse('[agents]');
-  for (const header of text.matchAll(/^[ \t]*\[(?!\[)[^\n]*(?:\n|$)/gm)) {
-    if (configMatches(header[0], agentsHeader)) {
-      candidates.push({ at: header.index + header[0].length, body: stringify(missing), table: false });
-    }
-  }
-  const dotted = stringify(missing).trimEnd().split('\n').map(line => `agents.${line}`).join('\n');
-  candidates.push({ at: 0, body: dotted, table: false });
-  for (const { at, body, table } of candidates) {
-    const result = insertBlock(text, at, markers[configPath], body, { keys, table, removeFile });
-    if (configMatches(result.text, expected)) return result;
-  }
-  throw new Error('Cannot add installer defaults to the existing agents table without moving personal settings');
+  const contents = parseConfig(block.body);
+  const keys = Object.keys(contents.agents ?? {});
+  const stock = keys.length > 0 && keys.every(key => contents.agents[key] === legacyAgentDefaults[key]);
+  return Object.keys(contents).length === 1 && stock ? { ...record, table: true, keys } : null;
 }
 
-function readDefaults() {
-  const filename = path.join(project, '.rulesync/codex/agent-defaults.toml');
-  const { agents } = parse(fs.readFileSync(filename, 'utf8'));
-  if (!agents || !Object.keys(agents).length || Object.values(agents).some(value =>
-    !['string', 'number', 'boolean'].includes(typeof value) || /[\r\n]/.test(String(value)))) {
-    throw new Error('Expected scalar values in agent-defaults.toml [agents]');
+function planGlobalRemoval(relativePath, records, previous) {
+  if (!records.length && !previous) return null;
+  const before = readTarget(relativePath);
+  const text = before?.data.toString('utf8') ?? '';
+  const legacy = !records.length || records.some(record => record.legacy);
+  const block = readBlock(text, legacy ? legacyMarkers : markers[relativePath], relativePath, records.length > 0);
+  if (!block) {
+    if (records.some(record => record.restore && !text.includes(record.restore))) {
+      throw new Error('The earlier managed block is missing and its saved personal instructions could not be located');
+    }
+    return null;
   }
-  return agents;
+  let record = records.find(candidate => candidate.digest === block.digest);
+  if (!record && records.length) throw new Error(`Managed block in ${relativePath} has changed or is untracked`);
+  record ??= legacyRecord(relativePath, text, block, previous);
+  if (!record) return null;
+  if (!Buffer.from(text).equals(before.data)) throw new Error(`${relativePath} must use UTF-8`);
+  const result = relativePath === rulesPath ? removeRulesBlock(text, block, record) : removeConfigBlock(text, block, record);
+  const after = result === '' && record.removeFile ? null : Buffer.from(result);
+  return { record, change: { relativePath, before, after } };
 }
 
 function atomicWrite(relativePath, data, mode = 0o600) {
@@ -363,8 +306,17 @@ function deploy(install) {
   const next = emptyState();
   const changes = [];
 
+  const backup = !manifest && readTarget('.orchestrator-backup/manifest.json');
+  const metadata = backup ? JSON.parse(backup.data) : null;
+  const previous = metadata?.schema_version === 2 ? metadata : null;
+  const previousRoles = new Map();
+  for (const [name, hash] of legacyRoles) {
+    if (previous?.managed_agent_files?.includes(name) && previous.agent_files?.[name]?.existed === false) {
+      previousRoles.set(`agents/${name}`, hash);
+    }
+  }
   const generated = install ? collectAssets() : new Map();
-  const paths = new Set([...states.flatMap(state => Object.keys(state.assets)), ...generated.keys()]);
+  const paths = new Set([...states.flatMap(state => Object.keys(state.assets)), ...previousRoles.keys(), ...generated.keys()]);
   for (const relativePath of paths) {
     if (!isAsset(relativePath)) throw new Error(`Invalid managed asset path ${relativePath}`);
     const before = readTarget(relativePath);
@@ -373,15 +325,10 @@ function deploy(install) {
       const hash = digest(before.data);
       const tracked = states.some(state => Object.hasOwn(state.assets, relativePath));
       const known = states.some(state => state.assets[relativePath] === hash);
-      const name = relativePath.split('/').at(-1);
-      let legacy = false;
-      if (!tracked && relativePath === `agents/${name}` && legacyRoles.get(name) === hash) {
-        const backup = readTarget('.orchestrator-backup/manifest.json');
-        const previous = backup && JSON.parse(backup.data);
-        legacy = previous?.schema_version === 2 && previous?.managed_agent_files?.includes(name)
-          && previous?.agent_files?.[name]?.existed === false;
-      }
-      if (!known && !legacy) throw new Error(`${tracked ? 'Modified managed file' : 'Untracked file'} ${relativePath}`);
+      if (previousRoles.has(relativePath)) {
+        // Only retire stock v4.3 files. A user may now own a role with this name.
+        if (previousRoles.get(relativePath) !== hash) continue;
+      } else if (!known) throw new Error(`${tracked ? 'Modified managed file' : 'Untracked file'} ${relativePath}`);
       current.assets[relativePath] = hash;
     }
     if (after) next.assets[relativePath] = digest(after);
@@ -400,24 +347,22 @@ function deploy(install) {
   const obsoleteDirectories = current.directories.filter(directory => !next.directories.includes(directory));
 
   for (const [relativePath, field] of [[rulesPath, 'rules'], [configPath, 'config']]) {
-    const before = readTarget(relativePath);
-    const text = before?.data.toString('utf8') ?? '';
-    if (before && !Buffer.from(text).equals(before.data)) throw new Error(`${relativePath} must use UTF-8`);
-    const block = readBlock(text, markers[relativePath], relativePath);
-    current[field] = matchRecord(block, states, field, relativePath);
-    const result = field === 'rules'
-      ? planRules(text, Boolean(before), states, install ? fs.readFileSync(path.join(project, '.generated/AGENTS.md'), 'utf8') : null)
-      : planConfig(text, Boolean(before), states, install ? readDefaults() : null);
-    next[field] = result.record;
-    if (result.text !== text || (before && result.removeFile && !result.text)) {
-      const after = result.text || !result.removeFile ? Buffer.from(result.text) : null;
-      changes.push({ relativePath, before, after });
+    const records = states.map(state => state[field]).filter(Boolean);
+    const removal = planGlobalRemoval(relativePath, records, previous);
+    if (removal) {
+      current[field] = removal.record;
+      changes.push(removal.change);
     }
   }
 
-  const installed = next.rules || next.config || Object.keys(next.assets).length;
-  const settled = installed ? { version: 1, current: next } : null;
+  const settled = install ? { version: 1, current: next } : null;
   if (!changes.length && (settled ? isDeepStrictEqual(installation, settled) : !manifest)) return;
+  // Publish entry points after their policy and references. Withdraw them first on uninstall.
+  function entrypointOrder({ relativePath, after }) {
+    if (!relativePath.endsWith('/SKILL.md')) return 0;
+    return after ? 1 : -1;
+  }
+  changes.sort((a, b) => entrypointOrder(a) - entrypointOrder(b));
   withLock(() => {
     verifyTarget(manifestPath, manifest);
     for (const { relativePath, before } of changes) verifyTarget(relativePath, before);
@@ -428,9 +373,7 @@ function deploy(install) {
         verifyTarget(relativePath, before);
         const filename = path.join(home, relativePath);
         if (!after) fs.unlinkSync(filename);
-        else if (relativePath === rulesPath && before && after.subarray(0, before.data.length).equals(before.data)) {
-          fs.appendFileSync(filename, after.subarray(before.data.length), { flag: fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW });
-        } else atomicWrite(relativePath, after, before?.mode);
+        else atomicWrite(relativePath, after, before?.mode);
       }
     }
     removeEmptyDirectories(obsoleteDirectories);

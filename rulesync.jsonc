@@ -1,5 +1,5 @@
 {
   "targets": ["codexcli"],
-  "features": ["rules", "skills", "subagents"],
+  "features": ["skills"],
   "outputRoots": [".generated"]
 }

@@ -2,6 +2,9 @@
 name: debug-code
 description: Diagnose a concrete software failure or regression by tracing the evidence and testing a focused hypothesis.
 targets: [codexcli]
+codexcli:
+  policy:
+    allow_implicit_invocation: false
 ---
 
 # Debug code
