@@ -20,4 +20,6 @@ Use the host's available subagent tool. In Codex, follow the [Codex delegation s
 
 The builder returns with the observed evidence when the same verification check fails twice, an interface contradicts the plan, or a new decision exceeds its assignment. When the user changes direction, steer or pause affected workers promptly. The parent assesses completed edits and outstanding work, revises the plan, and reuses the same worker when the host supports follow-ups.
 
+If you or a worker may start a dev, preview or test server, follow the [server cleanup instructions](references/dev-servers.md) and pass them to that worker. Verify every task-owned server has stopped before finishing.
+
 Collect the actual check results, changes, and remaining risks. Serialize resource-intensive builds and tests. Exercise the final behavior across shared boundaries and request an independent review when the cost of a missed defect warrants one. Report the verified outcome and any remaining uncertainty.

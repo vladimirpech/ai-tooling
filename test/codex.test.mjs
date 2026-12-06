@@ -129,6 +129,7 @@ test('a clean Rulesync generation ships all three explicit skills and the linked
   const assets = Object.keys(JSON.parse(f.read(manifest)).current.assets).sort();
   assert.deepEqual(assets, [
     skill, policy, reference, 'skills/coding-orchestrator/references/codex.md',
+    'skills/coding-orchestrator/references/dev-servers.md',
     'skills/debug-code/SKILL.md', 'skills/debug-code/agents/openai.yaml',
     'skills/plan-feature/SKILL.md', 'skills/plan-feature/agents/openai.yaml',
   ].sort());
@@ -137,6 +138,7 @@ test('a clean Rulesync generation ships all three explicit skills and the linked
   }
   assert.match(f.read(skill), /\(references\/workers\.md\)/);
   assert.match(f.read(reference), /Independent reviewer/);
+  assert.match(f.read(reference), /\]\(dev-servers\.md\)/);
   assert.ok(!f.exists('AGENTS.md'));
   assert.ok(!f.exists('config.toml'));
   assert.ok(!f.exists('agents'));

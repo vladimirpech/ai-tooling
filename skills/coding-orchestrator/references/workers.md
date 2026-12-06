@@ -1,6 +1,6 @@
 # Worker briefs
 
-Choose a brief for each assignment and include it in the handoff. Workers inherit the parent's permissions and applicable project instructions.
+Choose a brief for each assignment and include it in the handoff. Workers inherit the parent's permissions and applicable project instructions. Include the [server cleanup instructions](dev-servers.md) whenever a builder or reviewer may launch a preview, even for a read-only UI review.
 
 ## Code explorer
 

@@ -81,7 +81,7 @@ test('the upload ZIP contains the Codex manifest at its root and all referenced 
   for (const file of expected) assert.equal(Buffer.from(archive[file]).toString(), read(file).replaceAll('\r\n', '\n'), file);
 });
 
-test('Codex marketplace install loads an explicitly named skill and preserves ordinary chat inputs', async t => {
+test('Codex marketplace install loads each explicitly named skill and preserves ordinary chat inputs', async t => {
   const dir = tempDir(t);
   const project = path.join(dir, 'marketplace');
   const home = path.join(dir, 'codex-home');
@@ -128,6 +128,11 @@ test('Codex marketplace install loads an explicitly named skill and preserves or
   run('codex', ['plugin', 'marketplace', 'add', project], options);
   run('codex', ['plugin', 'add', 'ai-tooling@ai-tooling'], options);
   for (const [i, prompt] of prompts.entries()) assert.equal(digest(await capture(prompt)), before[i], prompt);
-  const explicit = await capture('$ai-tooling:plan-feature Plan CSV export.');
-  assert.ok(explicit.includes('Ask the question that unlocks the rest first.'), 'The installed planner must load.');
+  for (const name of names) {
+    const request = JSON.parse(await capture(`$ai-tooling:${name} Check the local preview.`));
+    const text = request.input.flatMap(item => item.content ?? [])
+      .find(block => block.text?.includes(`<name>ai-tooling:${name}</name>`))?.text;
+    const skill = read(`skills/${name}/SKILL.md`).trim().replaceAll('\r\n', '\n');
+    assert.ok(text?.replaceAll('\r\n', '\n').includes(skill), `Codex must load the complete ${name} instructions`);
+  }
 });

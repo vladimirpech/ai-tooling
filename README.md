@@ -8,6 +8,8 @@ Three opt-in coding skills for Codex, Claude Code, Cursor and Google Antigravity
 | `coding-orchestrator` | Implement an agreed change. Handles small tasks directly and can delegate larger ones to a builder, explorer or reviewer when the host supports it. |
 | `debug-code` | Trace a reproducible failure, compare it with a working case, and verify an authorized fix against the original scenario. |
 
+Agents stop dev servers they start and verify shutdown after their checks. A server you already had running stays available. During delegated work, the parent handles cleanup if a worker is interrupted.
+
 ## Install from GitHub
 
 **Codex**
