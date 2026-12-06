@@ -1,0 +1,5 @@
+[agents]
+max_concurrent_threads_per_session = 10
+max_depth = 1
+default_subagent_model = "gpt-6.1-terra"
+default_subagent_reasoning_effort = "medium"

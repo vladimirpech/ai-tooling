@@ -1,0 +1,17 @@
+{
+  "name": "ai-tooling",
+  "private": true,
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "scripts": {
+    "generate": "rulesync generate --delete && node scripts/normalize-codex-agents.mjs",
+    "codex:install": "npm run generate && node scripts/codex.mjs install",
+    "codex:uninstall": "node scripts/codex.mjs uninstall",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "rulesync": "43.20.1",
+    "smol-toml": "1.9.1"
+  }
+}
