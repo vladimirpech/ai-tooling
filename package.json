@@ -1,16 +1,25 @@
 {
   "name": "ai-tooling",
+  "version": "0.1.0",
   "private": true,
+  "description": "On-demand skills for feature planning, implementation and debugging.",
+  "author": "Vladimír Pech",
+  "license": "MIT",
+  "homepage": "https://github.com/vladimirpech/ai-tooling",
   "engines": {
     "node": ">=22.22.0"
   },
   "scripts": {
-    "generate": "rulesync generate --delete",
-    "codex:install": "npm run generate && node scripts/codex.mjs install",
+    "generate:skills": "rulesync generate --delete",
+    "generate": "npm run generate:skills && node scripts/marketplace.mjs generate",
+    "check:marketplace": "npm run generate:skills && node scripts/marketplace.mjs check",
+    "package:codex": "npm run check:marketplace && node scripts/marketplace.mjs zip",
+    "codex:install": "npm run generate:skills && node scripts/codex.mjs install",
     "codex:uninstall": "node scripts/codex.mjs uninstall",
     "test": "node --test"
   },
   "devDependencies": {
+    "fflate": "0.8.3",
     "js-yaml": "5.5.0",
     "rulesync": "43.20.1",
     "smol-toml": "1.9.1"

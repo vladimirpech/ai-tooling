@@ -123,11 +123,15 @@ test('installs, updates and removes only skills while preserving personal files 
   assert.ok(!f.exists(manifest));
 });
 
-test('a clean Rulesync generation ships both explicit policies and the linked worker briefs', t => {
+test('a clean Rulesync generation ships all three explicit skills and the linked worker briefs', t => {
   const f = fixture(t, { generate: true });
   f.run('install');
   const assets = Object.keys(JSON.parse(f.read(manifest)).current.assets).sort();
-  assert.deepEqual(assets, [skill, policy, reference, 'skills/debug-code/SKILL.md', 'skills/debug-code/agents/openai.yaml'].sort());
+  assert.deepEqual(assets, [
+    skill, policy, reference, 'skills/coding-orchestrator/references/codex.md',
+    'skills/debug-code/SKILL.md', 'skills/debug-code/agents/openai.yaml',
+    'skills/plan-feature/SKILL.md', 'skills/plan-feature/agents/openai.yaml',
+  ].sort());
   for (const file of assets.filter(name => name.endsWith('openai.yaml'))) {
     assert.equal(parseYaml(f.read(file)).policy.allow_implicit_invocation, false);
   }
@@ -137,6 +141,7 @@ test('a clean Rulesync generation ships both explicit policies and the linked wo
   assert.ok(!f.exists('config.toml'));
   assert.ok(!f.exists('agents'));
   f.run('uninstall');
+  assert.ok(!f.exists('skills/plan-feature'));
 });
 
 test('rejects a missing or implicit skill policy before publishing any changes', t => {
@@ -153,23 +158,27 @@ test('rejects a missing or implicit skill policy before publishing any changes',
   assert.equal(f.read(policy), explicitPolicy);
 });
 
-test('the native Codex loader omits both manual workflows from an unrelated chat', t => {
+test('the native Codex loader preserves coding and non-coding prompts without a skill mention', t => {
   const f = fixture(t, { generate: true });
-  f.run('install');
-  const r = spawnSync('codex', ['debug', 'prompt-input', 'Suggest a picnic menu.'], {
-    cwd: f.root, env: f.env, encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024,
-  });
-  if (r.error?.code === 'ENOENT') return t.skip('Codex CLI is not installed');
-  assert.ifError(r.error);
-  assert.equal(r.status, 0, r.stderr);
-  const input = JSON.stringify(JSON.parse(r.stdout));
-  for (const file of [skill, 'skills/debug-code/SKILL.md']) {
-    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(f.read(file))[1];
-    const { description } = parseYaml(frontmatter);
-    assert.ok(!input.includes(description), 'An uninvoked skill description reached the model: ' + file);
+  fs.mkdirSync(f.home);
+  const prompts = ['Suggest a picnic menu.', 'Plan CSV export for the orders list.'];
+  function capture(prompt) {
+    const r = spawnSync('codex', ['debug', 'prompt-input', prompt], {
+      cwd: f.root, env: f.env, encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024,
+    });
+    if (r.error?.code === 'ENOENT') return null;
+    assert.ifError(r.error);
+    assert.equal(r.status, 0, r.stderr);
+    // Chat item IDs and creation timestamps vary on every capture.
+    const input = JSON.parse(r.stdout).map(({ type, role, content, tools }) => ({ type, role, content, tools }));
+    return digest(JSON.stringify(input));
   }
-  assert.ok(!input.includes('The parent plans the work, decides design questions'));
-  assert.ok(!input.includes('one falsifiable hypothesis at a time'));
+  const before = prompts.map(capture);
+  if (before[0] === null) return t.skip('Codex CLI is not installed');
+  f.run('install');
+  for (const [i, prompt] of prompts.entries()) {
+    assert.equal(capture(prompt), before[i], prompt);
+  }
 });
 
 test('upgrades a managed installation, releases saved personal instructions and preserves the personal thread alias', t => {

@@ -1,0 +1,18 @@
+{
+  "name": "ai-tooling",
+  "version": "0.1.0",
+  "description": "On-demand skills for feature planning, implementation and debugging.",
+  "author": {
+    "name": "Vladimír Pech"
+  },
+  "homepage": "https://github.com/vladimirpech/ai-tooling",
+  "repository": "https://github.com/vladimirpech/ai-tooling",
+  "license": "MIT",
+  "displayName": "AI Tooling",
+  "logo": "./assets/logo.svg",
+  "suggestedPrompts": [
+    "/plan-feature Plan CSV export for an orders list.",
+    "/coding-orchestrator Implement the accepted plan.",
+    "/debug-code Find why page two repeats the first page."
+  ]
+}

@@ -1,4 +1,6 @@
 {
+  // The Codex renderer emits the shared SKILL.md plus its opt-in policy sidecar.
+  // All four plugin hosts read the same generated skills/ directory.
   "targets": ["codexcli"],
   "features": ["skills"],
   "outputRoots": [".generated"]

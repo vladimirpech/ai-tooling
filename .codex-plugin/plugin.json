@@ -1,0 +1,26 @@
+{
+  "name": "ai-tooling",
+  "version": "0.1.0",
+  "description": "On-demand skills for feature planning, implementation and debugging.",
+  "author": {
+    "name": "Vladimír Pech"
+  },
+  "homepage": "https://github.com/vladimirpech/ai-tooling",
+  "repository": "https://github.com/vladimirpech/ai-tooling",
+  "license": "MIT",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "AI Tooling",
+    "shortDescription": "Plan, build and debug code",
+    "longDescription": "For developers who want to clarify a feature, implement an agreed change or diagnose a regression. Invoke each skill explicitly. Delegation and web research use the tools available in your session.",
+    "developerName": "Vladimír Pech",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/vladimirpech/ai-tooling",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg"
+  }
+}

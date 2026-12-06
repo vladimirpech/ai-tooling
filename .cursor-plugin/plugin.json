@@ -1,0 +1,12 @@
+{
+  "name": "ai-tooling",
+  "version": "0.1.0",
+  "description": "On-demand skills for feature planning, implementation and debugging.",
+  "author": {
+    "name": "Vladimír Pech"
+  },
+  "homepage": "https://github.com/vladimirpech/ai-tooling",
+  "repository": "https://github.com/vladimirpech/ai-tooling",
+  "license": "MIT",
+  "logo": "./assets/logo.svg"
+}

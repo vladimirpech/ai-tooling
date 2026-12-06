@@ -1,0 +1,12 @@
+---
+name: debug-code
+description: >-
+  Diagnose a concrete software failure or regression by tracing the evidence and
+  testing a focused hypothesis.
+disable-model-invocation: true
+---
+# Debug code
+
+Establish expected and actual behavior from the evidence already observed. Choose the cheapest repeatable check that distinguishes the failure from a known-good case. If reproduction is blocked, ask for the smallest missing observation that would distinguish the leading explanations. Trace the failure to its boundary and test one falsifiable hypothesis at a time. Record results and ruled-out causes so an escalation can continue from the evidence.
+
+Keep an investigation read-only unless repair is authorized. For an authorized fix, capture a focused failing check and passing check when practical. Review the change, rerun the original scenario when available, and verify the affected boundaries. Report residual uncertainty and checks that could not be run.

@@ -1,0 +1,44 @@
+name: Marketplace packages
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.0'
+          cache: npm
+      - run: npm ci
+      - name: Check release version for changed plugin files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA:package.json"; then
+            exit 0
+          fi
+          if git diff --quiet "$BASE_SHA" HEAD -- skills assets .agents/plugins .codex-plugin .claude-plugin .cursor-plugin .antigravity-plugin; then
+            exit 0
+          fi
+          previous=$(git show "$BASE_SHA:package.json" | jq -r '.version // empty')
+          current=$(jq -r .version package.json)
+          if [[ "$previous" == "$current" ]]; then
+            echo "::error::Bump the plugin version and run npm run generate so clients receive the update."
+            exit 1
+          fi
+      - run: npm run package:codex
+      - run: npm test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: codex-plugin
+          path: dist/*-codex.zip
+          if-no-files-found: error

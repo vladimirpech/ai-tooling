@@ -1,29 +1,50 @@
-# AI tooling
+# AI Tooling
 
-Install two user-level Codex skills once and invoke them from any coding repository. The project uses [Rulesync](https://rulesync.dyoshikawa.com/) and requires Node.js 22.22.0 or later.
+Three opt-in coding skills for Codex, Claude Code, Cursor and Google Antigravity. Install once for your user account and invoke a skill from any project. Each host keeps its own tools, permissions and model settings.
+
+| Skill | When to use it |
+| --- | --- |
+| `plan-feature` | Clarify what should improve and for whom. Checks the project, searches the web when evidence could change the approach, and asks about consequential choices. Ends with a short plan and an acceptance check. |
+| `coding-orchestrator` | Implement an agreed change. Handles small tasks directly and can delegate larger ones to a builder, explorer or reviewer when the host supports it. |
+| `debug-code` | Trace a reproducible failure, compare it with a working case, and verify an authorized fix against the original scenario. |
+
+## Install from GitHub
+
+**Codex**
 
 ```sh
-npm ci
-npm run codex:install
+codex plugin marketplace add vladimirpech/ai-tooling --ref main
+codex plugin add ai-tooling@ai-tooling
 ```
 
-| Command | Effect |
+In a new chat, try `$ai-tooling:plan-feature Plan CSV export for the orders list.` Use the same prefix for the other skills.
+
+**Claude Code**
+
+```sh
+claude plugin marketplace add "vladimirpech/ai-tooling#main"
+claude plugin install ai-tooling@ai-tooling
+```
+
+Current Claude Code also accepts `/plugin install ai-tooling --marketplace vladimirpech/ai-tooling` in chat. Invoke a skill with `/ai-tooling:plan-feature`.
+
+**Cursor** — in **Customize → Plugins → Browse Marketplace → Add Marketplace**, choose the GitHub repository import, enter `https://github.com/vladimirpech/ai-tooling`, and install **AI Tooling** at **User** scope. Invoke `/plan-feature` in chat.
+
+**Antigravity** — run `agy plugin install https://github.com/vladimirpech/ai-tooling` in a terminal. The App, CLI and standalone IDE can load this user-level plugin. Invoke `/plan-feature` in chat.
+
+## Get updates
+
+| Client | Update an installation from GitHub |
 | --- | --- |
-| `npm run generate` | Generate the skill bundles in `.generated/.agents/skills/` for inspection. |
-| `npm run codex:install` | Generate and install the bundles in `~/.codex/skills/`, or the `skills/` directory under `CODEX_HOME`. Run again after editing the definitions. |
-| `npm run codex:uninstall` | Remove the installed files owned by AI tooling. |
-| `npm test` | Exercise generation, installation, upgrades, conflict handling and removal in disposable profiles. With the Codex CLI installed, also check strict startup and ordinary chat context. |
+| Codex | The Git marketplace tracks `main` and refreshes in the background on startup. To refresh immediately, run `codex plugin marketplace upgrade ai-tooling` and open a new chat. |
+| Claude Code | Enable auto-update for **ai-tooling** under `/plugin → Marketplaces`, or run `claude plugin update ai-tooling@ai-tooling`. Use `/reload-plugins` in an open chat. |
+| Cursor | Refresh the imported marketplace. Team GitHub imports also offer **Enable Auto Refresh**. |
+| Antigravity | GitHub installs stage a copy. Reinstall from the same URL to pick up a newer revision. |
 
-## Using the skills
+**Migrating from the original Codex installer?** Verify the new `$ai-tooling:plan-feature` invocation, then run `npm run codex:uninstall` from your original checkout to remove the old copies. The standalone installer remains available with `npm ci` and `npm run codex:install`.
 
-In a new Codex chat, type `$coding-orchestrator` followed by the task, for example `$coding-orchestrator Add pagination to the activity feed and verify keyboard navigation.` The planner handles small changes directly, assigns a continuing builder to coupled work, and can divide independent changes between workers. A repeated verification failure or an unexpected interface brings the evidence back to the planner for a revised handoff.
+## Maintain or publish
 
-Use `$debug-code` with expected and observed behavior for a focused investigation, for example `$debug-code Find why the second page repeats the first page's items.`
+With Node.js 22.22+ and `npm ci`, edit `.rulesync/skills/`. For a new release, run `npm version patch --no-git-tag-version`, `npm run generate`, `npm test` and `npm run package:codex`. Publish the generated `skills/` and manifests to `main` together. CI checks the version and generated files, then builds the Codex ZIP in `dist/`.
 
-Both skills require an explicit mention. Their instructions and worker briefs live inside their skill directories. The orchestrator passes a brief, model, and reasoning effort to each built-in worker it starts, within the session's available capacity. Personal model choices, general-purpose agents, and concurrency settings belong to the user. An ordinary new Codex chat receives the same instructions and tools it had before installation. Work already discussed in a chat remains part of that chat's history.
-
-## Editing and upgrading
-
-Edit the sources in `.rulesync/skills/`. The orchestration roles and their model choices are in [the worker briefs](.rulesync/skills/coding-orchestrator/references/workers.md). Each skill's Codex metadata must specify `policy.allow_implicit_invocation: false` for user-level installation.
-
-The installer tracks owned files in `.ai-tooling.json` in the Codex home. Upgrading from an older managed install retires its global agent files and its marked sections in `AGENTS.md` and `config.toml`. It preserves surrounding personal content, including an existing `[agents]` table with `max_threads`. A modified managed file or section produces a conflict before deployment. An earlier, separate personal orchestrator can coexist with these skills.
+A public GitHub repository is enough for the installs above. For a searchable vendor listing, upload the skills-only ZIP to [OpenAI Platform](https://platform.openai.com/plugins), or submit the repository through the [Claude directory](https://claude.ai/directory/manage), [Cursor Marketplace](https://cursor.com/marketplace/publish) or [Antigravity partner intake](https://antigravity.google/docs/build-plugins/#publish-to-the-antigravity-marketplace).
