@@ -26,7 +26,7 @@ const manifests = {
     interface: {
       displayName,
       shortDescription: 'Plan, build and debug code',
-      longDescription: 'For developers who want to clarify a feature, implement an agreed change or diagnose a regression. Invoke each skill explicitly. Delegation and web research use the tools available in your session.',
+      longDescription: 'Get a feature plan based on project conventions, or work through architecture and workflow choices together. Implement an agreed change or diagnose a regression. Invoke each skill explicitly.',
       developerName: author,
       category: 'Developer Tools',
       capabilities: ['Read', 'Write'],

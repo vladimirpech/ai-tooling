@@ -14,7 +14,7 @@ import { unzipSync } from 'fflate';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const json = file => JSON.parse(read(file));
-const names = ['coding-orchestrator', 'debug-code', 'plan-feature'];
+const names = ['coding-orchestrator', 'debug-code', 'plan-feature', 'plan-with-user'];
 const packageInfo = json('package.json');
 const codexManifest = '.codex-plugin/plugin.json';
 
@@ -130,9 +130,10 @@ test('Codex marketplace install loads each explicitly named skill and preserves 
   for (const [i, prompt] of prompts.entries()) assert.equal(digest(await capture(prompt)), before[i], prompt);
   for (const name of names) {
     const request = JSON.parse(await capture(`$ai-tooling:${name} Check the local preview.`));
-    const text = request.input.flatMap(item => item.content ?? [])
-      .find(block => block.text?.includes(`<name>ai-tooling:${name}</name>`))?.text;
+    const blocks = request.input.flatMap(item => item.content ?? []);
+    const loaded = names.filter(candidate => blocks.some(block => block.text?.includes(`<name>ai-tooling:${candidate}</name>`)));
+    assert.deepEqual(loaded, [name], 'Only the explicitly selected skill should load');
     const skill = read(`skills/${name}/SKILL.md`).trim().replaceAll('\r\n', '\n');
-    assert.ok(text?.replaceAll('\r\n', '\n').includes(skill), `Codex must load the complete ${name} instructions`);
+    assert.ok(blocks.some(block => block.text?.replaceAll('\r\n', '\n').includes(skill)), `Codex must load the complete ${name} instructions`);
   }
 });

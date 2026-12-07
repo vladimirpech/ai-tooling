@@ -1,6 +1,6 @@
 {
   "name": "ai-tooling",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "On-demand skills for feature planning, implementation and debugging.",
   "author": {
     "name": "Vladimír Pech"
@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "AI Tooling",
     "shortDescription": "Plan, build and debug code",
-    "longDescription": "For developers who want to clarify a feature, implement an agreed change or diagnose a regression. Invoke each skill explicitly. Delegation and web research use the tools available in your session.",
+    "longDescription": "Get a feature plan based on project conventions, or work through architecture and workflow choices together. Implement an agreed change or diagnose a regression. Invoke each skill explicitly.",
     "developerName": "Vladimír Pech",
     "category": "Developer Tools",
     "capabilities": [

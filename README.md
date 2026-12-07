@@ -1,12 +1,15 @@
 # AI Tooling
 
-Three opt-in coding skills for Codex, Claude Code, Cursor and Google Antigravity. Install once for your user account and invoke a skill from any project. Each host keeps its own tools, permissions and model settings.
+Four opt-in coding skills for Codex, Claude Code, Cursor and Google Antigravity. Install once for your user account and invoke a skill from any project. Each host keeps its own tools, permissions and model settings.
 
 | Skill | When to use it |
 | --- | --- |
-| `plan-feature` | Clarify what should improve and for whom. Checks the project, searches the web when evidence could change the approach, and asks about consequential choices. Ends with a short plan and an acceptance check. |
-| `coding-orchestrator` | Implement an agreed change. Handles small tasks directly and can delegate larger ones to a builder, explorer or reviewer when the host supports it. |
+| `plan-feature` | Get a concise plan based on the code and project conventions. The planner asks when an important choice remains open and finishes with an acceptance check. |
+| `plan-with-user` | Make important backend, functionality, and UI decisions together as they arise. The planner recommends an option, explains its tradeoff, and waits for your answer before planning dependent work. |
+| `coding-orchestrator` | Implement an agreed change with one builder for coupled work. Delegate a focused investigation or independent review when useful, then check the integrated behavior through its normal entry point. |
 | `debug-code` | Trace a reproducible failure, compare it with a working case, and verify an authorized fix against the original scenario. |
+
+For example, if a proposed redesign moves a frequent action off the main screen, `plan-with-user` shows how the old and proposed flows differ and asks which you prefer. Pick an option, correct it in your own words, or say “you decide.” The final plan recaps your choices and how to verify them.
 
 Agents stop dev servers they start and verify shutdown after their checks. A server you already had running stays available. During delegated work, the parent handles cleanup if a worker is interrupted.
 
@@ -19,7 +22,7 @@ codex plugin marketplace add vladimirpech/ai-tooling --ref main
 codex plugin add ai-tooling@ai-tooling
 ```
 
-In a new chat, try `$ai-tooling:plan-feature Plan CSV export for the orders list.` Use the same prefix for the other skills.
+In a new chat, try `$ai-tooling:plan-feature Plan CSV export for the orders list.` For an interactive session, use `$ai-tooling:plan-with-user Plan CSV export for the orders list.`
 
 **Claude Code**
 

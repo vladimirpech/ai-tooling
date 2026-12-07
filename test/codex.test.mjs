@@ -123,7 +123,7 @@ test('installs, updates and removes only skills while preserving personal files 
   assert.ok(!f.exists(manifest));
 });
 
-test('a clean Rulesync generation ships all three explicit skills and the linked worker briefs', t => {
+test('a clean Rulesync generation ships both planners, the implementation and debug skills, and the linked worker briefs', t => {
   const f = fixture(t, { generate: true });
   f.run('install');
   const assets = Object.keys(JSON.parse(f.read(manifest)).current.assets).sort();
@@ -132,6 +132,7 @@ test('a clean Rulesync generation ships all three explicit skills and the linked
     'skills/coding-orchestrator/references/dev-servers.md',
     'skills/debug-code/SKILL.md', 'skills/debug-code/agents/openai.yaml',
     'skills/plan-feature/SKILL.md', 'skills/plan-feature/agents/openai.yaml',
+    'skills/plan-with-user/SKILL.md', 'skills/plan-with-user/agents/openai.yaml',
   ].sort());
   for (const file of assets.filter(name => name.endsWith('openai.yaml'))) {
     assert.equal(parseYaml(f.read(file)).policy.allow_implicit_invocation, false);
@@ -144,6 +145,7 @@ test('a clean Rulesync generation ships all three explicit skills and the linked
   assert.ok(!f.exists('agents'));
   f.run('uninstall');
   assert.ok(!f.exists('skills/plan-feature'));
+  assert.ok(!f.exists('skills/plan-with-user'));
 });
 
 test('rejects a missing or implicit skill policy before publishing any changes', t => {

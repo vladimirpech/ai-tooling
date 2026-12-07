@@ -1,6 +1,6 @@
 {
   "name": "ai-tooling",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "On-demand skills for feature planning, implementation and debugging.",
   "author": {
     "name": "Vladimír Pech"
