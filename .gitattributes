@@ -1,0 +1,4 @@
+skills/** text=auto eol=lf
+plugins/** text=auto eol=lf
+.*-plugin/*.json text eol=lf
+.agents/plugins/*.json text eol=lf

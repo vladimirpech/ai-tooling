@@ -1,0 +1,16 @@
+{
+  "name": "ai-tooling",
+  "owner": {
+    "name": "Vladimír Pech"
+  },
+  "metadata": {
+    "description": "On-demand skills for feature planning, implementation and debugging."
+  },
+  "plugins": [
+    {
+      "name": "ai-tooling",
+      "source": "./",
+      "description": "On-demand skills for feature planning, implementation and debugging."
+    }
+  ]
+}
