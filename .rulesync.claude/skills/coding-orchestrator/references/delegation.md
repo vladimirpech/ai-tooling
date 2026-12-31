@@ -6,8 +6,8 @@ For a fresh assignment, call the Agent tool with the full brief in `prompt`. Set
 | --- | --- | --- | --- |
 | Code explorer | `Explore` | `haiku` | session default |
 | Code builder | `general-purpose` | `sonnet` | `medium` |
-| UI builder | `general-purpose` | `opus` | `medium` |
-| Deep code builder | `general-purpose` | `opus` | `high` |
+| UI builder | `general-purpose` | `sonnet` | `high` |
+| Deep code builder | `general-purpose` | `sonnet` | `high` |
 | Independent reviewer | `general-purpose` | `opus` | `high` |
 
 `Explore` starts without the project's CLAUDE.md, so include any instructions that affect the question. Start a new explorer for a new question. Send follow-ups for a builder or reviewer with SendMessage to its agent ID. Tell the reviewer to leave files unchanged, since `general-purpose` can edit.
